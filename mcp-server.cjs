@@ -17377,14 +17377,14 @@ var require_turndown_cjs = __commonJS({
         } else if (node.nodeType === 1) {
           replacement = replacementForNode.call(self, node);
         }
-        return join3(output, replacement);
+        return join4(output, replacement);
       }, "");
     }
     function postProcess(output) {
       var self = this;
       this.rules.forEach(function(rule) {
         if (typeof rule.append === "function") {
-          output = join3(output, rule.append(self.options));
+          output = join4(output, rule.append(self.options));
         }
       });
       return output.replace(/^[\t\r\n]+/, "").replace(/[\t\r\n\s]+$/, "");
@@ -17396,7 +17396,7 @@ var require_turndown_cjs = __commonJS({
       if (whitespace.leading || whitespace.trailing) content = content.trim();
       return whitespace.leading + rule.replacement(content, node, this.options) + whitespace.trailing;
     }
-    function join3(output, replacement) {
+    function join4(output, replacement) {
       var s1 = trimTrailingNewlines(output);
       var s2 = trimLeadingNewlines(replacement);
       var nls = Math.max(output.length - s1.length, replacement.length - s2.length);
@@ -17411,6 +17411,7 @@ var require_turndown_cjs = __commonJS({
 });
 
 // src/mcp/cli.ts
+var fs3 = __toESM(require("node:fs"));
 var path3 = __toESM(require("node:path"));
 var import_node_process = __toESM(require("node:process"));
 
@@ -17425,10 +17426,6 @@ var manifest_default = {
   authorUrl: "",
   isDesktopOnly: false
 };
-
-// src/mcp/config.ts
-var fs = __toESM(require("node:fs"));
-var path = __toESM(require("node:path"));
 
 // src/bib-data.ts
 function isRecord(value) {
@@ -17533,6 +17530,8 @@ function parseBibData(json) {
 }
 
 // src/mcp/config.ts
+var fs = __toESM(require("node:fs"));
+var path = __toESM(require("node:path"));
 var DEFAULT_BIB_PATH = "My Library.json";
 var DEFAULT_EXPORT_PATH = "";
 var DEFAULT_EXPORT_TITLE = "@{{citeKey}}";
@@ -18699,6 +18698,19 @@ ${payload}`);
 }
 
 // src/mcp/cli.ts
+function resolveServerVersion(scriptDir) {
+  const manifestPath = path3.join(scriptDir, "manifest.json");
+  try {
+    if (fs3.existsSync(manifestPath)) {
+      const parsed = JSON.parse(fs3.readFileSync(manifestPath, "utf8"));
+      if (isRecord(parsed) && typeof parsed.version === "string" && parsed.version.trim() !== "") {
+        return parsed.version.trim();
+      }
+    }
+  } catch {
+  }
+  return manifest_default.version;
+}
 function main() {
   let parsedArgs;
   try {
@@ -18717,12 +18729,13 @@ ${formatCliHelp()}
 `);
     return;
   }
+  const scriptDir = import_node_process.default.argv[1] ? path3.dirname(path3.resolve(import_node_process.default.argv[1])) : import_node_process.default.cwd();
+  const serverVersion = resolveServerVersion(scriptDir);
   if (parsedArgs.version) {
-    import_node_process.default.stdout.write(`${manifest_default.version}
+    import_node_process.default.stdout.write(`${serverVersion}
 `);
     return;
   }
-  const scriptDir = import_node_process.default.argv[1] ? path3.dirname(path3.resolve(import_node_process.default.argv[1])) : import_node_process.default.cwd();
   let config;
   try {
     config = resolveRuntimeConfig({
@@ -18739,7 +18752,7 @@ ${formatCliHelp()}
     return;
   }
   const service = new ZoteroLibraryService(config);
-  const server = new ZoteroMcpServer(service, manifest_default.version);
+  const server = new ZoteroMcpServer(service, serverVersion);
   attachStdioTransport(server, import_node_process.default.stdin, import_node_process.default.stdout);
   import_node_process.default.stdin.resume();
 }

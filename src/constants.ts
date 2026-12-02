@@ -113,6 +113,8 @@ export const EXCLUDED_DYNAMIC_LIBRARY_FIELDS = new Set(["citationKey", "date", "
 export const DEFAULT_SETTINGS: ZoteroLibrarySettings = {
 	bibPath: "",
 	autoImportOnBibChange: false,
+	libraryTablePath: "Zotero Library Table.md",
+	autoExportLibraryTable: false,
 	libraryViewColumns: DEFAULT_LIBRARY_VIEW_COLUMNS.slice(),
 	libraryViewSortColumn: "Added",
 	libraryViewSortDirection: "desc",

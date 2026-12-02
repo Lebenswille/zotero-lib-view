@@ -17,6 +17,8 @@ This version introduces a **library-first workflow** and several quality-of-life
 - **Automatic Sync**: Watches for changes in your exported `My Library.json` and refreshes the view.
 - **Configurable Columns**: Customize which metadata fields are visible (Notes, Year, Type, Title, Authors, Publication, Tags, Collections, Parent Collections, Added, etc.) and their order.
 - **Note-Page Integration**: Adds a header button to your literature notes to quickly jump back to the library entry.
+- **Markdown Library Table Export**: Export the Library View (matching your configured columns, sort order, and note wikilinks) into a single Markdown table note for AI agents or offline reference, with optional auto-sync.
+- **Companion MCP Server (stdio / Node CLI)**: Connect external AI agents (Claude Desktop, Cursor, Antigravity, Claude Code) directly to your Zotero library and Obsidian literature notes without opening Obsidian.
 
 ## Recommended Workflow
 
@@ -53,8 +55,57 @@ The Library View is the core enhancement of this fork. It allows you to interact
 - **Live Search**: The search bar searches across the *full* library record, including abstract and tags, even if they aren't visible as columns.
 - **Sorting**: Click any sortable header to reorder your library.
 - **Note-Aware**: Clicking the cite key opens the note; clicking `Actions` buttons lets you jump to Zotero, Web, or the PDF.
+- **One-Click Table Export**: Click the **Export Table** button in the Library View header to generate a Markdown table matching the current columns and sort order.
 
 ![](images/library-view-overview.png)
+
+---
+
+## AI Agent Integration
+
+Zotero Lib View provides two built-in ways to let AI agents read your Zotero library and answer questions grounded in your references and notes. Both can be configured under **Settings → Zotero Lib View → AI Agent Integration**.
+
+### 1. Markdown Library Table Export (Direct & Universal)
+
+Export your entire library into a single Markdown note whose columns, custom fields, and sort order match your current **Library View**:
+
+- **How to export**: Click **Export Table** in the Library View header, or run the command **Zotero Lib View: Export Library Table**.
+- **Settings**:
+  - **Library Table File**: Relative vault path for the generated Markdown table (defaults to `Zotero Library Table.md`; leave blank to save inside your configured Export Path).
+  - **Auto Export Library Table**: Automatically keep the table up to date whenever your Better BibTeX JSON, literature notes, or Library View sort order changes.
+- **What's included**: YAML frontmatter with library stats, note wikilinks (`[[...]]`) in the `Obsidian Notes` column so agents can follow links into individual literature notes, and Markdown links for PDF/Web/Zotero actions.
+
+### 2. Companion MCP Server (stdio / Node CLI)
+
+For external AI clients that support the **Model Context Protocol (MCP)**—such as **Claude Desktop**, **Cursor**, **Antigravity**, and **Claude Code**—this repository ships with a standalone, zero-extra-dependency stdio MCP server (`mcp-server.cjs`).
+
+- **Auto-discovery & hot reload**: When located inside `<Vault>/.obsidian/plugins/zotero-lib-view/`, `mcp-server.cjs` automatically detects your vault root and reads `data.json` (`bibPath`, `exportPath`, `exportTitle`). Whenever Better BibTeX updates your JSON on disk, the server reloads automatically without restarting your AI client.
+- **One-click setup in Settings**: Open **Settings → Zotero Lib View → AI Agent Integration** to view the pre-filled JSON snippet for your vault and click **Copy MCP JSON** or **Copy Claude Code CLI**.
+- **Example MCP client configuration**:
+
+```json
+{
+  "mcpServers": {
+    "zotero-lib-view": {
+      "command": "node",
+      "args": [
+        "/path/to/your/vault/.obsidian/plugins/zotero-lib-view/mcp-server.cjs"
+      ]
+    }
+  }
+}
+```
+
+- **Exposed MCP Tools**:
+  - `get_library_overview`: Library statistics, year range, item types, and top collections/tags.
+  - `list_collections_and_tags`: Complete collection hierarchy and tag counts.
+  - `search_references`: Filter and search by keyword, tag, collection, author, item type, year range, or note availability.
+  - `get_reference_detail`: Full metadata, abstract, attachments/PDF paths, Zotero links, and Zotero annotations/notes converted to Markdown.
+  - `get_literature_note`: Read the associated Obsidian Markdown literature note (supports `offset` and `maxChars` pagination).
+  - `search_literature_notes`: Full-text search across exported Obsidian literature notes with context snippets.
+- **Exposed MCP Resources**: `zotero://library/overview`, `zotero://library/collections`, `zotero://library/tags`.
+- **Optional CLI flags & environment variables**: `--vault` (`ZOTERO_LIB_VAULT`), `--bib` (`ZOTERO_LIB_BIB`), `--export-path` (`ZOTERO_LIB_EXPORT_PATH`), `--export-title` (`ZOTERO_LIB_EXPORT_TITLE`), `--config` (`ZOTERO_LIB_CONFIG`).
+- **Rebuilding from source**: Run `npm run build:mcp` to rebuild `mcp-server.cjs`.
 
 ---
 
@@ -82,6 +133,7 @@ The plugin introduces several commands to streamline your research:
 - **Update Library**: Automatically generates/updates all notes that have been modified in Zotero since the last sync.
 - **Open Zotero Lib View (Tab/Sidebar)**: Opens the structured library interface.
 - **Update Current Literature Note**: Refresh the metadata and annotations for the note currently active in your editor.
+- **Export Library Table**: Generates or updates the Markdown library table matching the current Library View columns and sort order.
 
 ![](images/SelectCommandExample.png)
 

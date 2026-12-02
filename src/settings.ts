@@ -31,6 +31,33 @@ export class SettingTab extends PluginSettingTab {
         }
     }
 
+    private resolveMcpServerScriptPath(): string {
+        const adapter: unknown = this.app?.vault?.adapter;
+        let basePath = "";
+        if (adapter !== null && typeof adapter === "object" && "getBasePath" in adapter) {
+            const getBasePath = (adapter as { getBasePath?: unknown }).getBasePath;
+            if (typeof getBasePath === "function") {
+                const resolved: unknown = (getBasePath as () => unknown).call(adapter);
+                if (typeof resolved === "string") {
+                    basePath = resolved.replace(/[\\/]+$/, "");
+                }
+            }
+        }
+        const configDir = this.app?.vault?.configDir || ".obsidian";
+        const pluginId = this.plugin?.manifest?.id || "zotero-lib-view";
+        const relativePath = `${configDir}/plugins/${pluginId}/mcp-server.cjs`;
+        return basePath ? `${basePath}/${relativePath}` : `<Vault>/${relativePath}`;
+    }
+
+    private async copyTextToClipboard(text: string, successMessage: string): Promise<void> {
+        try {
+            await navigator.clipboard.writeText(text);
+            new Notice(successMessage);
+        } catch {
+            new Notice("Failed to copy to clipboard. You can copy the snippet directly from the settings box.");
+        }
+    }
+
     getSettingDefinitions(): SettingDefinitionItem<keyof ZoteroLibrarySettings>[] {
         return [
             {
@@ -53,6 +80,65 @@ export class SettingTab extends PluginSettingTab {
                         control: {
                             type: "toggle",
                             key: "autoImportOnBibChange",
+                        },
+                    },
+                ],
+            },
+            {
+                type: "group",
+                heading: "AI Agent Integration",
+                items: [
+                    {
+                        name: "Library Table File",
+                        desc: "Relative path inside your vault for the exported Markdown library table (matches the current Library View columns and sort order, ready for AI agents to read). Leave blank to save as 'Zotero Library Table.md' inside your Export Path.",
+                        control: {
+                            type: "text",
+                            key: "libraryTablePath",
+                            placeholder: "Zotero Library Table.md",
+                        },
+                    },
+                    {
+                        name: "Auto Export Library Table",
+                        desc: "Automatically regenerate the Markdown library table whenever your BetterBibTex JSON, literature notes, or Library View sort order changes.",
+                        control: {
+                            type: "toggle",
+                            key: "autoExportLibraryTable",
+                        },
+                    },
+                    {
+                        name: "MCP Server (stdio / Node CLI)",
+                        desc: "Connect external AI agents (Claude Desktop, Cursor, Antigravity, Claude Code) directly to your Zotero library and Obsidian literature notes without opening Obsidian. Exposes tools: get_library_overview, list_collections_and_tags, search_references, get_reference_detail, get_literature_note, search_literature_notes. Auto-reloads when the JSON changes. Optional CLI flags: --vault, --bib, --export-path, --export-title.",
+                        render: setting => {
+                            const serverPath = this.resolveMcpServerScriptPath();
+                            const mcpConfigJson = JSON.stringify(
+                                {
+                                    mcpServers: {
+                                        "zotero-lib-view": {
+                                            command: "node",
+                                            args: [serverPath],
+                                        },
+                                    },
+                                },
+                                null,
+                                2,
+                            );
+                            const claudeCliCommand = `claude mcp add zotero-lib-view -- node "${serverPath}"`;
+
+                            setting.addButton(button => button
+                                .setButtonText("Copy MCP JSON")
+                                .setCta()
+                                .onClick(() => {
+                                    void this.copyTextToClipboard(mcpConfigJson, "Copied MCP server JSON configuration to clipboard.");
+                                }));
+
+                            setting.addButton(button => button
+                                .setButtonText("Copy Claude Code CLI")
+                                .onClick(() => {
+                                    void this.copyTextToClipboard(claudeCliCommand, "Copied Claude Code CLI command to clipboard.");
+                                }));
+
+                            const previewEl = setting.descEl.createEl("pre", { cls: "zotero-mcp-config-preview" });
+                            previewEl.createEl("code", { text: mcpConfigJson });
                         },
                     },
                 ],

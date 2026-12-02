@@ -132,3 +132,15 @@
 .zotero-library-actions button {
   margin: 0;
 }
+
+.zotero-mcp-config-preview {
+  margin: 10px 0 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  overflow-x: auto;
+  font-size: 0.85em;
+  line-height: 1.45;
+  user-select: text;
+}

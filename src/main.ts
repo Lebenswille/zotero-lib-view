@@ -1,6 +1,7 @@
 import { DebugLog } from "./debug-log";
 import { parseBibData, isRecord, createAnnotationElements } from "./bib-data";
 import { copyExternalImage } from "./desktop-files";
+import { renderLibraryTableMarkdown, resolveLibraryTableOutputPath } from "./library-table";
 import ColorClassifier, { Palette, AlgorithmTypes } from "color-classifier"
 import { Plugin, Notice, normalizePath, ItemView, MarkdownView, setIcon, TFile, TAbstractFile, WorkspaceLeaf } from "obsidian";
 import TurndownService from 'turndown';
@@ -133,6 +134,15 @@ class ZoteroLibraryView extends ItemView {
 		searchInput.type = "search";
 		searchInput.placeholder = "Search cite key, title, authors, tags...";
 
+		const exportTableButton = controls.createEl("button", {
+			text: "Export Table",
+			cls: "mod-cta",
+		});
+		exportTableButton.setAttr("aria-label", "Export Library View as a Markdown table");
+		exportTableButton.addEventListener("click", () => {
+			this.plugin.runTask(this.plugin.exportLibraryTable(false));
+		});
+
 		searchInput.oninput = () => {
 			renderRows(searchInput.value);
 		};
@@ -195,6 +205,9 @@ class ZoteroLibraryView extends ItemView {
 				this.plugin.settings.libraryViewSortColumn = this.sortColumn;
 				this.plugin.settings.libraryViewSortDirection = this.sortDirection;
 				this.plugin.runTask(this.plugin.saveSettings());
+				if (this.plugin.settings.autoExportLibraryTable === true) {
+					this.plugin.scheduleLibraryTableExport();
+				}
 				updateSortIndicators();
 				renderRows(searchInput.value);
 			};
@@ -330,6 +343,7 @@ export default class ZoteroLibraryPlugin extends Plugin {
 	userNoteElements: AnnotationElements[];
 	autoImportDebounce: number;
 	libraryViewRefreshDebounce: number;
+	libraryTableExportDebounce: number;
 	isAutoImportRunning: boolean;
 	discoveredLibraryFields: string[];
 	discoveredSubFields: Record<string, string[]>;
@@ -340,6 +354,7 @@ export default class ZoteroLibraryPlugin extends Plugin {
 
 		this.autoImportDebounce = undefined;
 		this.libraryViewRefreshDebounce = undefined;
+		this.libraryTableExportDebounce = undefined;
 		this.isAutoImportRunning = false;
 
 		this.registerView(ZOTERO_LIBRARY_VIEW_TYPE, (leaf) => new ZoteroLibraryView(leaf, this));
@@ -389,6 +404,14 @@ export default class ZoteroLibraryPlugin extends Plugin {
 			},
 		});
 
+		this.addCommand({
+			id: "export-library-table",
+			name: "Export Library Table",
+			callback: () => {
+				this.runTask(this.exportLibraryTable(false));
+			},
+		});
+
 		this.addRibbonIcon("library", "Open Library", () => {
 			this.runTask(this.activateLibraryViewInTab());
 		});
@@ -426,6 +449,10 @@ export default class ZoteroLibraryPlugin extends Plugin {
 		if (this.libraryViewRefreshDebounce != undefined) {
 			window.clearTimeout(this.libraryViewRefreshDebounce);
 			this.libraryViewRefreshDebounce = undefined;
+		}
+		if (this.libraryTableExportDebounce != undefined) {
+			window.clearTimeout(this.libraryTableExportDebounce);
+			this.libraryTableExportDebounce = undefined;
 		}
 		this.removeHeaderLibraryButtons();
 	}
@@ -681,6 +708,70 @@ export default class ZoteroLibraryPlugin extends Plugin {
 		return firstEntry.citeKey.localeCompare(secondEntry.citeKey) * directionFactor;
 	}
 
+	getLibraryTableOutputPath(): string {
+		return normalizePath(
+			resolveLibraryTableOutputPath(
+				this.settings.libraryTablePath,
+				this.settings.exportPath,
+			),
+		);
+	}
+
+	async exportLibraryTable(silent = false): Promise<TFile | null> {
+		const data = await this.loadBibData(silent);
+		if (data == null) {
+			if (!silent) {
+				new Notice("No BetterBibTex JSON file found. Please check the Zotero Lib View settings.");
+			}
+			return null;
+		}
+
+		const entries = this.buildLibraryEntries(data);
+		const markdown = renderLibraryTableMarkdown({
+			entries,
+			columns: this.getLibraryViewColumns(),
+			normalizeColumn: (column) => this.normalizeLibraryColumn(column),
+			resolveColumnField: (column) => this.resolveLibraryColumnField(column),
+			compareEntries: (first, second, column, direction) =>
+				this.compareLibraryEntries(first, second, column, direction),
+			sortColumn: this.settings.libraryViewSortColumn || "Added",
+			sortDirection: this.settings.libraryViewSortDirection || "desc",
+			bibPath: this.settings.bibPath || "My Library.json",
+		});
+
+		const outputPath = this.getLibraryTableOutputPath();
+		const parentDir = outputPath.includes("/")
+			? outputPath.slice(0, outputPath.lastIndexOf("/"))
+			: "";
+		if (parentDir !== "" && !(await this.app.vault.adapter.exists(parentDir))) {
+			await this.app.vault.createFolder(parentDir);
+		}
+
+		const existing = this.app.vault.getAbstractFileByPath(outputPath);
+		let targetFile: TFile;
+		if (existing instanceof TFile) {
+			await this.app.vault.modify(existing, markdown);
+			targetFile = existing;
+		} else {
+			targetFile = await this.app.vault.create(outputPath, markdown);
+		}
+
+		if (!silent) {
+			new Notice(`Exported ${entries.length} references to ${outputPath}`);
+		}
+		return targetFile;
+	}
+
+	scheduleLibraryTableExport() {
+		if (this.libraryTableExportDebounce != undefined) {
+			window.clearTimeout(this.libraryTableExportDebounce);
+		}
+		this.libraryTableExportDebounce = window.setTimeout(() => {
+			this.libraryTableExportDebounce = undefined;
+			this.runTask(this.exportLibraryTable(true));
+		}, 1500);
+	}
+
 	registerBibFileWatcher() {
 		const scheduleImport = (file: TAbstractFile) => {
 			const bibPath = normalizePath(this.settings.bibPath || "");
@@ -691,14 +782,23 @@ export default class ZoteroLibraryPlugin extends Plugin {
 			if (this.settings.autoImportOnBibChange === true) {
 				this.scheduleAutoImport();
 			}
+			if (this.settings.autoExportLibraryTable === true) {
+				this.scheduleLibraryTableExport();
+			}
 		};
 
 		const scheduleRefreshForReferenceNote = (file: TAbstractFile) => {
+			const tablePath = this.getLibraryTableOutputPath();
+			if (file.path === tablePath) return;
+
 			const exportPath = normalizePath(this.settings.exportPath || "");
 			if (exportPath === "") return;
 
 			if (file.path.startsWith(exportPath + "/") && file.path.endsWith(".md")) {
 				this.scheduleLibraryViewRefresh();
+				if (this.settings.autoExportLibraryTable === true) {
+					this.scheduleLibraryTableExport();
+				}
 			}
 		};
 
@@ -917,6 +1017,9 @@ export default class ZoteroLibraryPlugin extends Plugin {
 		this.settings.lastUpdateDate = new Date();
 		await this.saveSettings();
 		await this.refreshLibraryViews();
+		if (this.settings.autoExportLibraryTable === true) {
+			await this.exportLibraryTable(true);
+		}
 		return bibtexArray;
 	}
 

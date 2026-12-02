@@ -677,6 +677,8 @@ var EXCLUDED_DYNAMIC_LIBRARY_FIELDS = /* @__PURE__ */ new Set(["citationKey", "d
 var DEFAULT_SETTINGS = {
   bibPath: "",
   autoImportOnBibChange: false,
+  libraryTablePath: "Zotero Library Table.md",
+  autoExportLibraryTable: false,
   libraryViewColumns: DEFAULT_LIBRARY_VIEW_COLUMNS.slice(),
   libraryViewSortColumn: "Added",
   libraryViewSortDirection: "desc",
@@ -1374,6 +1376,156 @@ async function copyExternalImage(app, source, destination) {
   if (folder && !await app.vault.adapter.exists(folder)) await app.vault.adapter.mkdir(folder);
   await app.vault.adapter.writeBinary(path, Uint8Array.from(bytes).buffer);
   return true;
+}
+
+// src/library-table.ts
+function escapeMarkdownTableCell(value) {
+  return String(value || "").replace(/\r?\n+/g, " ").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+}
+function getEntryNoteTitle(entry) {
+  var _a, _b;
+  return ((_a = entry.noteFile) == null ? void 0 : _a.basename) || ((_b = entry.notePathShort.split("/").pop()) == null ? void 0 : _b.replace(/\.md$/i, "")) || entry.citeKey;
+}
+function formatObsidianNoteLink(entry) {
+  var _a;
+  const noteTitle = getEntryNoteTitle(entry);
+  const rawTarget = (((_a = entry.noteFile) == null ? void 0 : _a.path) || entry.notePathShort || noteTitle).replace(/\.md$/i, "");
+  if (!rawTarget) return noteTitle;
+  const targetBase = rawTarget.split("/").pop() || rawTarget;
+  if (targetBase === noteTitle) {
+    return `[[${rawTarget}]]`;
+  }
+  return `[[${rawTarget}|${noteTitle}]]`;
+}
+function formatActionsCell(entry) {
+  const links = [];
+  if (entry.pdfLink !== "") {
+    links.push(`[PDF](${entry.pdfLink})`);
+  }
+  if (entry.url !== "") {
+    links.push(`[Web](${entry.url})`);
+  }
+  if (entry.zoteroLink !== "") {
+    links.push(`[Zotero](${entry.zoteroLink})`);
+  }
+  if (entry.noteFile != null) {
+    const target = entry.noteFile.path.replace(/\.md$/i, "");
+    links.push(`[[${target}|Note]]`);
+  }
+  return links.join(" \xB7 ");
+}
+function formatLibraryTableCell(entry, field) {
+  if (field === "Obsidian Notes") {
+    return escapeMarkdownTableCell(formatObsidianNoteLink(entry));
+  }
+  if (field === "citationKey") {
+    return escapeMarkdownTableCell(entry.citeKey);
+  }
+  if (field === "date" || field === "Year") {
+    return escapeMarkdownTableCell(entry.year);
+  }
+  if (field === "itemType" || field === "Type") {
+    return escapeMarkdownTableCell(entry.itemType);
+  }
+  if (field === "title" || field === "Title") {
+    return escapeMarkdownTableCell(entry.title);
+  }
+  if (field === "creators" || field === "Authors") {
+    return escapeMarkdownTableCell(entry.authors);
+  }
+  if (field === "publicationTitle" || field === "Publication") {
+    return escapeMarkdownTableCell(entry.publication);
+  }
+  if (field === "tags" || field === "Tags") {
+    return escapeMarkdownTableCell(entry.tags);
+  }
+  if (field === "collections" || field === "Collections") {
+    return escapeMarkdownTableCell(entry.collections);
+  }
+  if (field === "parentCollections" || field === "Parent Collections") {
+    return escapeMarkdownTableCell(entry.parentCollections);
+  }
+  if (field === "dateAdded" || field === "Added") {
+    return escapeMarkdownTableCell(entry.dateAddedShort);
+  }
+  if (field === "Actions") {
+    return escapeMarkdownTableCell(formatActionsCell(entry));
+  }
+  return escapeMarkdownTableCell((entry.customFieldValues || {})[field] || "");
+}
+function resolveLibraryTableOutputPath(configuredPath, exportPath) {
+  const trimmed = String(configuredPath || "").trim().replace(/^\/+/, "");
+  let targetPath = trimmed;
+  if (targetPath === "") {
+    const normalizedExport = String(exportPath || "").trim().replace(/^\/+|\/+$/g, "");
+    targetPath = normalizedExport ? `${normalizedExport}/Zotero Library Table.md` : "Zotero Library Table.md";
+  }
+  if (!targetPath.toLowerCase().endsWith(".md")) {
+    targetPath = `${targetPath}.md`;
+  }
+  return targetPath;
+}
+function yamlQuote(value) {
+  return JSON.stringify(value);
+}
+function renderLibraryTableMarkdown(options) {
+  const {
+    entries,
+    columns,
+    normalizeColumn,
+    resolveColumnField,
+    compareEntries,
+    sortColumn,
+    sortDirection,
+    bibPath,
+    generatedAt = /* @__PURE__ */ new Date()
+  } = options;
+  const normalizedSortColumn = normalizeColumn(sortColumn || "Added");
+  const sortedEntries = entries.slice().sort(
+    (first, second) => compareEntries(first, second, normalizedSortColumn, sortDirection)
+  );
+  const resolvedColumns = columns.map((columnString) => {
+    const normalized = normalizeColumn(columnString);
+    const label = normalized.split("|")[0] || normalized;
+    const field = resolveColumnField(normalized);
+    return {
+      label: escapeMarkdownTableCell(label),
+      field
+    };
+  });
+  const years = sortedEntries.map((entry) => Number(entry.year)).filter((year) => Number.isFinite(year) && year > 0);
+  const tags = [...new Set(sortedEntries.flatMap((entry) => entry.tagsArray))];
+  const publications = [...new Set(sortedEntries.map((entry) => entry.publication).filter((value) => value !== ""))];
+  const yearSummary = years.length > 0 ? `${Math.min(...years)}-${Math.max(...years)}` : "N/A";
+  const sourceLabel = bibPath || "My Library.json";
+  const headerRow = `| ${resolvedColumns.map((col) => col.label).join(" | ")} |`;
+  const separatorRow = `| ${resolvedColumns.map(() => "---").join(" | ")} |`;
+  const bodyRows = sortedEntries.map((entry) => {
+    const cells = resolvedColumns.map((col) => formatLibraryTableCell(entry, col.field));
+    return `| ${cells.join(" | ")} |`;
+  });
+  const lines = [
+    "---",
+    `source: ${yamlQuote(sourceLabel)}`,
+    `references: ${sortedEntries.length}`,
+    `years: ${yamlQuote(yearSummary)}`,
+    `tags_count: ${tags.length}`,
+    `publications_count: ${publications.length}`,
+    `sort_column: ${yamlQuote(normalizedSortColumn)}`,
+    `sort_direction: ${yamlQuote(sortDirection)}`,
+    `updated: ${yamlQuote(generatedAt.toISOString())}`,
+    "---",
+    "",
+    "# Zotero Library Table",
+    "",
+    `> Generated by Zotero Lib View \xB7 Source: \`${sourceLabel}\` \xB7 References: ${sortedEntries.length} \xB7 Years: ${yearSummary} \xB7 Tags: ${tags.length} \xB7 Publications: ${publications.length}`,
+    "",
+    headerRow,
+    separatorRow,
+    ...bodyRows,
+    ""
+  ];
+  return lines.join("\n");
 }
 
 // src/main.ts
@@ -2218,6 +2370,32 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
       return "This value is already assigned to another transformation. Choose a different value.";
     }
   }
+  resolveMcpServerScriptPath() {
+    var _a, _b, _c, _d, _e, _f;
+    const adapter = (_b = (_a = this.app) == null ? void 0 : _a.vault) == null ? void 0 : _b.adapter;
+    let basePath = "";
+    if (adapter !== null && typeof adapter === "object" && "getBasePath" in adapter) {
+      const getBasePath = adapter.getBasePath;
+      if (typeof getBasePath === "function") {
+        const resolved = getBasePath.call(adapter);
+        if (typeof resolved === "string") {
+          basePath = resolved.replace(/[\\/]+$/, "");
+        }
+      }
+    }
+    const configDir = ((_d = (_c = this.app) == null ? void 0 : _c.vault) == null ? void 0 : _d.configDir) || ".obsidian";
+    const pluginId = ((_f = (_e = this.plugin) == null ? void 0 : _e.manifest) == null ? void 0 : _f.id) || "zotero-lib-view";
+    const relativePath = `${configDir}/plugins/${pluginId}/mcp-server.cjs`;
+    return basePath ? `${basePath}/${relativePath}` : `<Vault>/${relativePath}`;
+  }
+  async copyTextToClipboard(text2, successMessage) {
+    try {
+      await navigator.clipboard.writeText(text2);
+      new import_obsidian4.Notice(successMessage);
+    } catch (e) {
+      new import_obsidian4.Notice("Failed to copy to clipboard. You can copy the snippet directly from the settings box.");
+    }
+  }
   getSettingDefinitions() {
     return [
       {
@@ -2240,6 +2418,57 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
             control: {
               type: "toggle",
               key: "autoImportOnBibChange"
+            }
+          }
+        ]
+      },
+      {
+        type: "group",
+        heading: "AI Agent Integration",
+        items: [
+          {
+            name: "Library Table File",
+            desc: "Relative path inside your vault for the exported Markdown library table (matches the current Library View columns and sort order, ready for AI agents to read). Leave blank to save as 'Zotero Library Table.md' inside your Export Path.",
+            control: {
+              type: "text",
+              key: "libraryTablePath",
+              placeholder: "Zotero Library Table.md"
+            }
+          },
+          {
+            name: "Auto Export Library Table",
+            desc: "Automatically regenerate the Markdown library table whenever your BetterBibTex JSON, literature notes, or Library View sort order changes.",
+            control: {
+              type: "toggle",
+              key: "autoExportLibraryTable"
+            }
+          },
+          {
+            name: "MCP Server (stdio / Node CLI)",
+            desc: "Connect external AI agents (Claude Desktop, Cursor, Antigravity, Claude Code) directly to your Zotero library and Obsidian literature notes without opening Obsidian. Exposes tools: get_library_overview, list_collections_and_tags, search_references, get_reference_detail, get_literature_note, search_literature_notes. Auto-reloads when the JSON changes. Optional CLI flags: --vault, --bib, --export-path, --export-title.",
+            render: (setting) => {
+              const serverPath = this.resolveMcpServerScriptPath();
+              const mcpConfigJson = JSON.stringify(
+                {
+                  mcpServers: {
+                    "zotero-lib-view": {
+                      command: "node",
+                      args: [serverPath]
+                    }
+                  }
+                },
+                null,
+                2
+              );
+              const claudeCliCommand = `claude mcp add zotero-lib-view -- node "${serverPath}"`;
+              setting.addButton((button) => button.setButtonText("Copy MCP JSON").setCta().onClick(() => {
+                void this.copyTextToClipboard(mcpConfigJson, "Copied MCP server JSON configuration to clipboard.");
+              }));
+              setting.addButton((button) => button.setButtonText("Copy Claude Code CLI").onClick(() => {
+                void this.copyTextToClipboard(claudeCliCommand, "Copied Claude Code CLI command to clipboard.");
+              }));
+              const previewEl = setting.descEl.createEl("pre", { cls: "zotero-mcp-config-preview" });
+              previewEl.createEl("code", { text: mcpConfigJson });
             }
           }
         ]
@@ -3025,6 +3254,14 @@ var ZoteroLibraryView = class extends import_obsidian5.ItemView {
     const searchInput = controls.createEl("input");
     searchInput.type = "search";
     searchInput.placeholder = "Search cite key, title, authors, tags...";
+    const exportTableButton = controls.createEl("button", {
+      text: "Export Table",
+      cls: "mod-cta"
+    });
+    exportTableButton.setAttr("aria-label", "Export Library View as a Markdown table");
+    exportTableButton.addEventListener("click", () => {
+      this.plugin.runTask(this.plugin.exportLibraryTable(false));
+    });
     searchInput.oninput = () => {
       renderRows(searchInput.value);
     };
@@ -3079,6 +3316,9 @@ var ZoteroLibraryView = class extends import_obsidian5.ItemView {
         this.plugin.settings.libraryViewSortColumn = this.sortColumn;
         this.plugin.settings.libraryViewSortDirection = this.sortDirection;
         this.plugin.runTask(this.plugin.saveSettings());
+        if (this.plugin.settings.autoExportLibraryTable === true) {
+          this.plugin.scheduleLibraryTableExport();
+        }
         updateSortIndicators();
         renderRows(searchInput.value);
       };
@@ -3213,6 +3453,7 @@ var ZoteroLibraryPlugin = class extends import_obsidian5.Plugin {
     await this.refreshDiscoveredLibraryFields(true);
     this.autoImportDebounce = void 0;
     this.libraryViewRefreshDebounce = void 0;
+    this.libraryTableExportDebounce = void 0;
     this.isAutoImportRunning = false;
     this.registerView(ZOTERO_LIBRARY_VIEW_TYPE, (leaf) => new ZoteroLibraryView(leaf, this));
     this.addSettingTab(new SettingTab(this.app, this));
@@ -3251,6 +3492,13 @@ var ZoteroLibraryPlugin = class extends import_obsidian5.Plugin {
         this.runTask(this.activateLibraryViewInTab());
       }
     });
+    this.addCommand({
+      id: "export-library-table",
+      name: "Export Library Table",
+      callback: () => {
+        this.runTask(this.exportLibraryTable(false));
+      }
+    });
     this.addRibbonIcon("library", "Open Library", () => {
       this.runTask(this.activateLibraryViewInTab());
     });
@@ -3282,6 +3530,10 @@ var ZoteroLibraryPlugin = class extends import_obsidian5.Plugin {
     if (this.libraryViewRefreshDebounce != void 0) {
       window.clearTimeout(this.libraryViewRefreshDebounce);
       this.libraryViewRefreshDebounce = void 0;
+    }
+    if (this.libraryTableExportDebounce != void 0) {
+      window.clearTimeout(this.libraryTableExportDebounce);
+      this.libraryTableExportDebounce = void 0;
     }
     this.removeHeaderLibraryButtons();
   }
@@ -3503,6 +3755,60 @@ var ZoteroLibraryPlugin = class extends import_obsidian5.Plugin {
     if (normalizedFirst > normalizedSecond) return 1 * directionFactor;
     return firstEntry.citeKey.localeCompare(secondEntry.citeKey) * directionFactor;
   }
+  getLibraryTableOutputPath() {
+    return (0, import_obsidian5.normalizePath)(
+      resolveLibraryTableOutputPath(
+        this.settings.libraryTablePath,
+        this.settings.exportPath
+      )
+    );
+  }
+  async exportLibraryTable(silent = false) {
+    const data = await this.loadBibData(silent);
+    if (data == null) {
+      if (!silent) {
+        new import_obsidian5.Notice("No BetterBibTex JSON file found. Please check the Zotero Lib View settings.");
+      }
+      return null;
+    }
+    const entries = this.buildLibraryEntries(data);
+    const markdown = renderLibraryTableMarkdown({
+      entries,
+      columns: this.getLibraryViewColumns(),
+      normalizeColumn: (column) => this.normalizeLibraryColumn(column),
+      resolveColumnField: (column) => this.resolveLibraryColumnField(column),
+      compareEntries: (first, second, column, direction) => this.compareLibraryEntries(first, second, column, direction),
+      sortColumn: this.settings.libraryViewSortColumn || "Added",
+      sortDirection: this.settings.libraryViewSortDirection || "desc",
+      bibPath: this.settings.bibPath || "My Library.json"
+    });
+    const outputPath = this.getLibraryTableOutputPath();
+    const parentDir = outputPath.includes("/") ? outputPath.slice(0, outputPath.lastIndexOf("/")) : "";
+    if (parentDir !== "" && !await this.app.vault.adapter.exists(parentDir)) {
+      await this.app.vault.createFolder(parentDir);
+    }
+    const existing = this.app.vault.getAbstractFileByPath(outputPath);
+    let targetFile;
+    if (existing instanceof import_obsidian5.TFile) {
+      await this.app.vault.modify(existing, markdown);
+      targetFile = existing;
+    } else {
+      targetFile = await this.app.vault.create(outputPath, markdown);
+    }
+    if (!silent) {
+      new import_obsidian5.Notice(`Exported ${entries.length} references to ${outputPath}`);
+    }
+    return targetFile;
+  }
+  scheduleLibraryTableExport() {
+    if (this.libraryTableExportDebounce != void 0) {
+      window.clearTimeout(this.libraryTableExportDebounce);
+    }
+    this.libraryTableExportDebounce = window.setTimeout(() => {
+      this.libraryTableExportDebounce = void 0;
+      this.runTask(this.exportLibraryTable(true));
+    }, 1500);
+  }
   registerBibFileWatcher() {
     const scheduleImport = (file) => {
       const bibPath = (0, import_obsidian5.normalizePath)(this.settings.bibPath || "");
@@ -3511,12 +3817,20 @@ var ZoteroLibraryPlugin = class extends import_obsidian5.Plugin {
       if (this.settings.autoImportOnBibChange === true) {
         this.scheduleAutoImport();
       }
+      if (this.settings.autoExportLibraryTable === true) {
+        this.scheduleLibraryTableExport();
+      }
     };
     const scheduleRefreshForReferenceNote = (file) => {
+      const tablePath = this.getLibraryTableOutputPath();
+      if (file.path === tablePath) return;
       const exportPath = (0, import_obsidian5.normalizePath)(this.settings.exportPath || "");
       if (exportPath === "") return;
       if (file.path.startsWith(exportPath + "/") && file.path.endsWith(".md")) {
         this.scheduleLibraryViewRefresh();
+        if (this.settings.autoExportLibraryTable === true) {
+          this.scheduleLibraryTableExport();
+        }
       }
     };
     this.registerEvent(this.app.vault.on("modify", (file) => {
@@ -3694,6 +4008,9 @@ var ZoteroLibraryPlugin = class extends import_obsidian5.Plugin {
     this.settings.lastUpdateDate = /* @__PURE__ */ new Date();
     await this.saveSettings();
     await this.refreshLibraryViews();
+    if (this.settings.autoExportLibraryTable === true) {
+      await this.exportLibraryTable(true);
+    }
     return bibtexArray;
   }
   createFormatting() {

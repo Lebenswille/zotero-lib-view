@@ -4,6 +4,8 @@ import type { TFile } from "obsidian";
 export interface ZoteroLibrarySettings {
 	bibPath: string;
 	autoImportOnBibChange: boolean;
+	libraryTablePath: string;
+	autoExportLibraryTable: boolean;
 	libraryViewColumns: string[];
 	libraryViewSortColumn: string;
 	libraryViewSortDirection: "asc" | "desc";
